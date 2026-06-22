@@ -34,3 +34,18 @@ export function formatLogTime(value: string | null | undefined): string {
     .replace(/,\d{3}$/, "")
     .trim();
 }
+
+export function formatLogTimeOnly(value: string | null | undefined): string {
+  const formatted = formatLogTime(value);
+  if (formatted === "—") return formatted;
+
+  const match = formatted.match(/(\d{2}:\d{2}:\d{2})/);
+  return match ? match[1] : formatted;
+}
+
+export function formatNormK(value: number | null | undefined): string {
+  if (value === null || value === undefined || Number.isNaN(value)) {
+    return "—";
+  }
+  return String(Math.round(value * 256));
+}

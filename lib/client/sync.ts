@@ -29,6 +29,7 @@ interface FetchLogsResponse {
 
 export async function runClientSync(
   settings: AppSettings = getAppSettings(),
+  options?: { lineLimit?: number },
 ): Promise<SyncResult> {
   if (syncInProgress) {
     return { skipped: true };
@@ -46,9 +47,9 @@ export async function runClientSync(
       return { skipped: false, errors: [error] };
     }
 
-    const lineLimit = isInitialSyncDone(runId)
-      ? settings.fetchSize
-      : INITIAL_SYNC_LINES;
+    const lineLimit =
+      options?.lineLimit ??
+      (isInitialSyncDone(runId) ? settings.fetchSize : INITIAL_SYNC_LINES);
 
     const response = await fetch("/api/sync", {
       method: "POST",
@@ -116,4 +117,11 @@ export async function runClientSync(
   } finally {
     syncInProgress = false;
   }
+}
+
+/** Fetch the full initial batch (10k lines), not the incremental poll size. */
+export async function runClientHardSync(
+  settings: AppSettings = getAppSettings(),
+): Promise<SyncResult> {
+  return runClientSync(settings, { lineLimit: INITIAL_SYNC_LINES });
 }
