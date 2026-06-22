@@ -134,7 +134,7 @@ export function MinerDetail({ minerUid }: MinerDetailProps) {
       {summary ? (
         <section className="mb-4 grid grid-cols-2 gap-3 rounded-lg border border-zinc-200 bg-zinc-50 p-3 text-sm sm:mb-6 sm:grid-cols-3 sm:p-4 dark:border-zinc-800 dark:bg-zinc-900">
           <div>
-            <div className="text-zinc-500">Avg score (latest 50)</div>
+            <div className="text-zinc-500">Avg score</div>
             <div className="font-mono text-sm sm:text-base">{formatMetric(summary.avgScore)}</div>
           </div>
           <div>
@@ -142,11 +142,11 @@ export function MinerDetail({ minerUid }: MinerDetailProps) {
             <div className="font-mono text-sm sm:text-base">{formatMetric(summary.latestScore)}</div>
           </div>
           <div>
-            <div className="text-zinc-500">Avg RMSE (latest 50)</div>
+            <div className="text-zinc-500">Avg RMSE</div>
             <div className="font-mono text-sm sm:text-base">{formatMetric(summary.avgRmse)}</div>
           </div>
           <div>
-            <div className="text-zinc-500">Avg K (latest 50)</div>
+            <div className="text-zinc-500">Avg K</div>
             <div className="font-mono text-sm sm:text-base">{formatNormK(summary.avgNorm)}</div>
           </div>
           <div>
