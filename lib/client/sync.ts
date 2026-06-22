@@ -1,33 +1,35 @@
+import type { AppSettings, SyncResult } from "@/types";
 import { hashRawLog } from "@/lib/parser/hash";
-import { fetchWandbLogs } from "@/lib/wandb/fetch-logs";
 import { resolveLogTimestamp } from "@/lib/wandb/log-timestamp";
 import { deriveRunId } from "@/lib/wandb/parse-run-path";
-import {
-  countMinerResults,
-  parseAndInsertMinerResults,
-} from "@/lib/db/miner-results";
-import {
-  countRawLogs,
-  getRecentRawLogLines,
-  insertRawLogs,
-} from "@/lib/db/raw-logs";
 import { trimLogOverlap } from "@/lib/sync/trim-log-overlap";
 import {
-  getAllSettings,
+  getRecentRawLogLines,
+  insertRawLogs,
+  parseAndInsertMinerResults,
+  trimRunHistory,
+} from "./log-db";
+import {
+  getAppSettings,
   isInitialSyncDone,
   markInitialSyncDone,
   setLastSuccessfulFetchAt,
   setLastSyncError,
-} from "@/lib/db/settings";
-import { trimRunHistory } from "@/lib/db/trim-history";
-import { nowIso } from "@/lib/db/index";
-import type { SyncResult } from "@/types";
+} from "./settings-store";
 
 const INITIAL_SYNC_LINES = 10_000;
 
 let syncInProgress = false;
 
-export async function runSync(): Promise<SyncResult> {
+interface FetchLogsResponse {
+  entries: Array<{ line: string; wandbTimestamp: string | null }>;
+  source: string;
+  error?: string;
+}
+
+export async function runClientSync(
+  settings: AppSettings = getAppSettings(),
+): Promise<SyncResult> {
   if (syncInProgress) {
     return { skipped: true };
   }
@@ -36,23 +38,33 @@ export async function runSync(): Promise<SyncResult> {
   const errors: string[] = [];
 
   try {
-    const settings = await getAllSettings();
     const runId = deriveRunId(settings);
 
     if (!runId) {
       const error = "Configure a W&B run ID before syncing.";
-      await setLastSyncError(error);
+      setLastSyncError(error);
       return { skipped: false, errors: [error] };
     }
 
-    const lineLimit = (await isInitialSyncDone(runId))
+    const lineLimit = isInitialSyncDone(runId)
       ? settings.fetchSize
       : INITIAL_SYNC_LINES;
 
-    const fetchResult = await fetchWandbLogs(settings, lineLimit);
+    const response = await fetch("/api/sync", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ wandbRunId: settings.wandbRunId, lineLimit }),
+    });
+
+    if (!response.ok) {
+      const body = (await response.json()) as { error?: string };
+      throw new Error(body.error ?? "Sync fetch failed");
+    }
+
+    const fetchResult = (await response.json()) as FetchLogsResponse;
     if (fetchResult.error) {
       errors.push(fetchResult.error);
-      await setLastSyncError(fetchResult.error);
+      setLastSyncError(fetchResult.error);
     }
 
     const storedTail = await getRecentRawLogLines(runId, lineLimit);
@@ -76,10 +88,10 @@ export async function runSync(): Promise<SyncResult> {
 
     if (!fetchResult.error) {
       trimResult = await trimRunHistory(runId);
-      await setLastSuccessfulFetchAt(nowIso());
-      await setLastSyncError(null);
-      if (!(await isInitialSyncDone(runId))) {
-        await markInitialSyncDone(runId);
+      setLastSuccessfulFetchAt(new Date().toISOString());
+      setLastSyncError(null);
+      if (!isInitialSyncDone(runId)) {
+        markInitialSyncDone(runId);
       }
     }
 
@@ -99,22 +111,9 @@ export async function runSync(): Promise<SyncResult> {
     };
   } catch (err) {
     const message = err instanceof Error ? err.message : "Sync failed";
-    await setLastSyncError(message);
+    setLastSyncError(message);
     return { skipped: false, errors: [message] };
   } finally {
     syncInProgress = false;
   }
-}
-
-export async function getSyncCounts(runId: string | null): Promise<{
-  rawLogCount: number;
-  minerResultCount: number;
-}> {
-  if (!runId) {
-    return { rawLogCount: 0, minerResultCount: 0 };
-  }
-  return {
-    rawLogCount: await countRawLogs(runId),
-    minerResultCount: await countMinerResults(runId),
-  };
 }

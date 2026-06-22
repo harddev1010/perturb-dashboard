@@ -5,6 +5,9 @@ import { useEffect, useState } from "react";
 import type { MinerDetailSummary, MinerResultRow } from "@/types";
 import { formatLogTime, formatMetric, formatOptionalInt } from "@/lib/format";
 import { detailTableColumns } from "@/components/tableColumns";
+import { getMinerDetail } from "@/lib/client/rankings";
+import { getAppSettings } from "@/lib/client/settings-store";
+import { deriveRunId } from "@/lib/wandb/parse-run-path";
 
 interface MinerDetailProps {
   minerUid: number;
@@ -22,19 +25,13 @@ export function MinerDetail({ minerUid }: MinerDetailProps) {
       setLoading(true);
       setError(null);
       try {
-        const response = await fetch(`/api/miner/${minerUid}`, {
-          cache: "no-store",
-        });
-        if (!response.ok) {
-          const body = (await response.json()) as { error?: string };
-          throw new Error(body.error ?? "Failed to load miner");
+        const configuredRunId = deriveRunId(getAppSettings());
+        if (!configuredRunId) {
+          throw new Error("Configure a W&B run ID on the dashboard first.");
         }
-        const data = (await response.json()) as {
-          runId: string;
-          summary: MinerDetailSummary;
-          results: MinerResultRow[];
-        };
-        setRunId(data.runId);
+
+        const data = await getMinerDetail(configuredRunId, minerUid);
+        setRunId(configuredRunId);
         setSummary(data.summary);
         setResults(data.results);
       } catch (err) {

@@ -2,24 +2,14 @@ import type {
   MinerDetailSummary,
   MinerRanking,
   MinerResultRow,
+  RankingsResponse,
 } from "@/types";
-import { getAll } from "./index";
+import { deriveRunId } from "@/lib/wandb/parse-run-path";
+import { getOrderedMinerResults, countMinerResults, countRawLogs } from "./log-db";
+import { getAppSettings, loadClientMeta } from "./settings-store";
 
 const WINDOW_SIZE = 50;
 const TOP_RANKINGS = 30;
-
-interface MinerResultRecord {
-  id: number;
-  miner_uid: number;
-  timestamp: string | null;
-  status: number | null;
-  score: number | null;
-  norm: number | null;
-  rmse: number | null;
-  response_time_ms: number | null;
-  reason: string | null;
-  created_at: string;
-}
 
 function average(values: Array<number | null | undefined>): number | null {
   const nums = values.filter(
@@ -30,36 +20,9 @@ function average(values: Array<number | null | undefined>): number | null {
   return nums.reduce((sum, value) => sum + value, 0) / nums.length;
 }
 
-async function fetchOrderedResults(
-  runId: string,
-  minerUid?: number,
-): Promise<MinerResultRecord[]> {
-  if (minerUid !== undefined) {
-    return getAll<MinerResultRecord>(
-      `SELECT id, miner_uid, timestamp, status, score, norm, rmse, response_time_ms, reason, created_at
-       FROM miner_results
-       WHERE run_id = ? AND miner_uid = ?
-       ORDER BY COALESCE(timestamp, created_at) DESC, id DESC`,
-      [runId, minerUid],
-    );
-  }
-
-  return getAll<MinerResultRecord>(
-    `SELECT id, miner_uid, timestamp, status, score, norm, rmse, response_time_ms, reason, created_at
-     FROM miner_results
-     WHERE run_id = ?
-     ORDER BY COALESCE(timestamp, created_at) DESC, id DESC`,
-    [runId],
-  );
-}
-
-function buildMinerWindow(records: MinerResultRecord[]): MinerResultRecord[] {
-  return records.slice(0, WINDOW_SIZE);
-}
-
 function computeRankingFromWindow(
   minerUid: number,
-  window: MinerResultRecord[],
+  window: Awaited<ReturnType<typeof getOrderedMinerResults>>,
 ): Omit<MinerRanking, "rank"> {
   const scores = window
     .map((r) => r.score)
@@ -75,24 +38,24 @@ function computeRankingFromWindow(
     latestScore: latest?.score ?? null,
     avgRmse: average(window.map((r) => r.rmse)),
     avgNorm: average(window.map((r) => r.norm)),
-    avgResponseTimeMs: average(window.map((r) => r.response_time_ms)),
+    avgResponseTimeMs: average(window.map((r) => r.responseTimeMs)),
     latestStatus: latest?.status ?? null,
     latestReason: latest?.reason ?? null,
     resultCount: window.length,
     successCount,
-    latestTimestamp: latest?.timestamp ?? latest?.created_at ?? null,
+    latestTimestamp: latest?.timestamp ?? latest?.createdAt ?? null,
   };
 }
 
 export async function getRankings(runId: string): Promise<MinerRanking[]> {
-  const all = await fetchOrderedResults(runId);
-  const byUid = new Map<number, MinerResultRecord[]>();
+  const all = await getOrderedMinerResults(runId);
+  const byUid = new Map<number, typeof all>();
 
   for (const row of all) {
-    const list = byUid.get(row.miner_uid) ?? [];
+    const list = byUid.get(row.minerUid) ?? [];
     if (list.length < WINDOW_SIZE) {
       list.push(row);
-      byUid.set(row.miner_uid, list);
+      byUid.set(row.minerUid, list);
     }
   }
 
@@ -107,7 +70,10 @@ export async function getMinerDetail(
   runId: string,
   minerUid: number,
 ): Promise<{ summary: MinerDetailSummary; results: MinerResultRow[] }> {
-  const records = buildMinerWindow(await fetchOrderedResults(runId, minerUid));
+  const records = (await getOrderedMinerResults(runId, minerUid)).slice(
+    0,
+    WINDOW_SIZE,
+  );
   const ranking = computeRankingFromWindow(minerUid, records);
 
   return {
@@ -121,15 +87,30 @@ export async function getMinerDetail(
       totalCount: ranking.resultCount,
     },
     results: records.map((r) => ({
-      id: r.id,
-      timestamp: r.timestamp ?? r.created_at,
+      id: r.id ?? 0,
+      timestamp: r.timestamp ?? r.createdAt,
       status: r.status,
       score: r.score,
       norm: r.norm,
       rmse: r.rmse,
-      responseTimeMs: r.response_time_ms,
+      responseTimeMs: r.responseTimeMs,
       reason: r.reason,
-      createdAt: r.created_at,
+      createdAt: r.createdAt,
     })),
+  };
+}
+
+export async function buildRankingsResponse(): Promise<RankingsResponse> {
+  const settings = getAppSettings();
+  const meta = loadClientMeta();
+  const runId = deriveRunId(settings);
+
+  return {
+    runId,
+    lastSuccessfulFetchAt: meta.lastSuccessfulFetchAt,
+    rawLogCount: runId ? await countRawLogs(runId) : 0,
+    minerResultCount: runId ? await countMinerResults(runId) : 0,
+    rankings: runId ? await getRankings(runId) : [],
+    lastSyncError: meta.lastSyncError,
   };
 }

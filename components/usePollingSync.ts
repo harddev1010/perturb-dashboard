@@ -2,6 +2,16 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { AppSettings, RankingsResponse, SyncResult } from "@/types";
+import { buildRankingsResponse } from "@/lib/client/rankings";
+import { runClientSync } from "@/lib/client/sync";
+import {
+  deriveRunId,
+} from "@/lib/wandb/parse-run-path";
+import {
+  getAppSettings,
+  resetInitialSync,
+  saveAppSettings,
+} from "@/lib/client/settings-store";
 
 interface UsePollingSyncResult {
   settings: AppSettings | null;
@@ -24,29 +34,19 @@ export function usePollingSync(): UsePollingSyncResult {
   const syncInFlight = useRef(false);
 
   const loadRankings = useCallback(async () => {
-    const response = await fetch("/api/rankings", { cache: "no-store" });
-    if (!response.ok) {
-      const body = (await response.json()) as { error?: string };
-      throw new Error(body.error ?? "Failed to load rankings");
-    }
-    const data = (await response.json()) as RankingsResponse;
+    const data = await buildRankingsResponse();
     setRankings(data);
     return data;
   }, []);
 
-  const runSyncCycle = useCallback(async () => {
+  const runSyncCycle = useCallback(async (currentSettings?: AppSettings) => {
     if (syncInFlight.current) return;
     syncInFlight.current = true;
     setSyncing(true);
     setError(null);
 
     try {
-      const syncResponse = await fetch("/api/sync", { method: "POST" });
-      if (!syncResponse.ok) {
-        const body = (await syncResponse.json()) as { error?: string };
-        throw new Error(body.error ?? "Sync failed");
-      }
-      const syncData = (await syncResponse.json()) as SyncResult;
+      const syncData = await runClientSync(currentSettings ?? getAppSettings());
       setLastSync(syncData);
       await loadRankings();
     } catch (err) {
@@ -62,61 +62,49 @@ export function usePollingSync(): UsePollingSyncResult {
     }
   }, [loadRankings]);
 
-  const loadSettings = useCallback(async () => {
-    const response = await fetch("/api/settings", { cache: "no-store" });
-    if (!response.ok) {
-      const body = (await response.json()) as { error?: string };
-      throw new Error(body.error ?? "Failed to load settings");
-    }
-    const data = (await response.json()) as {
-      settings: AppSettings;
-    };
-    setSettings(data.settings);
-    return data.settings;
-  }, []);
-
   useEffect(() => {
     void (async () => {
       try {
-        await loadSettings();
-        await runSyncCycle();
+        const loaded = getAppSettings();
+        setSettings(loaded);
+        await loadRankings();
+        await runSyncCycle(loaded);
       } catch (err) {
         setError(err instanceof Error ? err.message : "Initialization failed");
       }
     })();
-  }, [loadSettings, runSyncCycle]);
+  }, [loadRankings, runSyncCycle]);
 
   useEffect(() => {
     const intervalMs = (settings?.pollIntervalSeconds ?? 60) * 1000;
-    if (!polling) return;
+    if (!polling || !settings) return;
 
     const timer = window.setInterval(() => {
-      void runSyncCycle();
+      void runSyncCycle(settings);
     }, intervalMs);
 
     return () => window.clearInterval(timer);
-  }, [polling, runSyncCycle, settings?.pollIntervalSeconds]);
+  }, [polling, runSyncCycle, settings]);
 
   const saveSettings = useCallback(
     async (next: Partial<AppSettings>) => {
-      const response = await fetch("/api/settings", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(next),
-      });
-      if (!response.ok) {
-        const body = (await response.json()) as { error?: string };
-        throw new Error(body.error ?? "Failed to save settings");
+      const previous = getAppSettings();
+      const saved = saveAppSettings(next);
+      const previousRunId = deriveRunId(previous);
+      const newRunId = deriveRunId(saved);
+
+      if (newRunId && newRunId !== previousRunId) {
+        resetInitialSync(newRunId);
       }
-      const data = (await response.json()) as { settings: AppSettings };
-      setSettings(data.settings);
-      await runSyncCycle();
+
+      setSettings(saved);
+      await runSyncCycle(saved);
     },
     [runSyncCycle],
   );
 
   const refreshNow = useCallback(async () => {
-    await runSyncCycle();
+    await runSyncCycle(getAppSettings());
   }, [runSyncCycle]);
 
   return {

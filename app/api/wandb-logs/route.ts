@@ -8,21 +8,20 @@ import {
   WANDB_ENTITY,
   WANDB_PROJECT,
 } from "@/lib/wandb/parse-run-path";
-import { getAllSettings } from "@/lib/db/settings";
 
 export async function GET(request: Request) {
   try {
-    const settings = await getAllSettings();
-    const parsed = toParsedRunPath(settings.wandbRunId);
+    const url = new URL(request.url);
+    const runIdParam = url.searchParams.get("runId")?.trim() ?? "";
+    const parsed = toParsedRunPath(runIdParam);
 
     if (!parsed) {
       return NextResponse.json(
-        { error: "Configure a W&B run ID in settings (e.g. hryreiq5)." },
+        { error: "Pass ?runId=hryreiq5 to preview W&B console logs." },
         { status: 400 },
       );
     }
 
-    const url = new URL(request.url);
     const previewLines = Math.min(
       parseInt(url.searchParams.get("preview") ?? "5", 10) || 5,
       50,
