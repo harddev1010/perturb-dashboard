@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useState } from "react";
 import type { MinerDetailSummary, MinerResultRow } from "@/types";
 import {
   formatLogTimeOnly,
@@ -10,10 +10,12 @@ import {
   formatOptionalInt,
 } from "@/lib/format";
 import { detailTableColumns } from "@/components/tableColumns";
+import { useClientPolling } from "@/components/useClientPolling";
 import { getMinerDetail } from "@/lib/client/rankings";
-import { runClientHardSync } from "@/lib/client/sync";
 import { getAppSettings } from "@/lib/client/settings-store";
 import { deriveRunId } from "@/lib/wandb/parse-run-path";
+
+const INITIAL_SYNC_LINES = 10_000;
 
 interface MinerDetailProps {
   minerUid: number;
@@ -63,10 +65,7 @@ export function MinerDetail({ minerUid }: MinerDetailProps) {
   const [runId, setRunId] = useState<string | null>(null);
   const [summary, setSummary] = useState<MinerDetailSummary | null>(null);
   const [results, setResults] = useState<MinerResultRow[]>([]);
-  const [error, setError] = useState<string | null>(null);
-  const [syncError, setSyncError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [syncing, setSyncing] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   const loadDetail = useCallback(async () => {
     const configuredRunId = deriveRunId(getAppSettings());
@@ -78,38 +77,29 @@ export function MinerDetail({ minerUid }: MinerDetailProps) {
     setRunId(configuredRunId);
     setSummary(data.summary);
     setResults(data.results);
-    return configuredRunId;
+    setLoadError(null);
   }, [minerUid]);
 
-  useEffect(() => {
-    void (async () => {
-      setLoading(true);
-      setError(null);
-      try {
-        await loadDetail();
-      } catch (err) {
-        setError(err instanceof Error ? err.message : "Failed to load miner");
-      } finally {
-        setLoading(false);
-      }
-    })();
-  }, [loadDetail]);
+  const { settings, syncing, initializing, error, runSyncCycle, setError } =
+    useClientPolling({
+      onAfterSync: async () => {
+        try {
+          await loadDetail();
+        } catch (err) {
+          const message = err instanceof Error ? err.message : "Failed to load miner";
+          setLoadError(message);
+          throw err;
+        }
+      },
+    });
 
   async function handleHardSync() {
-    setSyncing(true);
-    setSyncError(null);
-    try {
-      const result = await runClientHardSync();
-      if (result.errors?.length) {
-        setSyncError(result.errors.join("; "));
-      }
-      await loadDetail();
-    } catch (err) {
-      setSyncError(err instanceof Error ? err.message : "Sync failed");
-    } finally {
-      setSyncing(false);
-    }
+    setError(null);
+    await runSyncCycle(getAppSettings(), { lineLimit: INITIAL_SYNC_LINES });
   }
+
+  const displayError = loadError ?? error;
+  const loading = initializing && !summary;
 
   return (
     <main className="mx-auto max-w-7xl px-4 py-4 sm:px-6 sm:py-6">
@@ -120,14 +110,24 @@ export function MinerDetail({ minerUid }: MinerDetailProps) {
       </div>
 
       <header className="mb-4 sm:mb-6">
-        <h1 className="text-xl font-bold sm:text-2xl">Miner {minerUid}</h1>
-        <p className="mt-1 break-all text-sm text-zinc-500">Run: {runId ?? "—"}</p>
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
+          <div>
+            <h1 className="text-xl font-bold sm:text-2xl">Miner {minerUid}</h1>
+            <p className="mt-1 break-all text-sm text-zinc-500">Run: {runId ?? "—"}</p>
+          </div>
+          {settings ? (
+            <p className="text-xs text-zinc-500 sm:text-right">
+              Auto-sync every {settings.pollIntervalSeconds}s
+              {syncing ? " · syncing..." : ""}
+            </p>
+          ) : null}
+        </div>
       </header>
 
       {loading ? <p className="text-sm text-zinc-500">Loading...</p> : null}
-      {error ? (
+      {displayError ? (
         <p className="rounded border border-red-200 bg-red-50 p-3 text-sm text-red-700 dark:border-red-900 dark:bg-red-950 dark:text-red-300">
-          {error}
+          {displayError}
         </p>
       ) : null}
 
@@ -173,12 +173,6 @@ export function MinerDetail({ minerUid }: MinerDetailProps) {
               {syncing ? "Syncing..." : "Sync"}
             </button>
           </div>
-
-          {syncError ? (
-            <p className="mb-3 rounded border border-red-200 bg-red-50 p-2 text-sm text-red-700 dark:border-red-900 dark:bg-red-950 dark:text-red-300">
-              {syncError}
-            </p>
-          ) : null}
 
           <ResultCards results={results} />
 

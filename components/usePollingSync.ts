@@ -1,17 +1,15 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useState } from "react";
 import type { AppSettings, RankingsResponse, SyncResult } from "@/types";
 import { buildRankingsResponse } from "@/lib/client/rankings";
-import { runClientSync } from "@/lib/client/sync";
-import {
-  deriveRunId,
-} from "@/lib/wandb/parse-run-path";
+import { deriveRunId } from "@/lib/wandb/parse-run-path";
 import {
   getAppSettings,
   resetInitialSync,
   saveAppSettings,
 } from "@/lib/client/settings-store";
+import { useClientPolling } from "@/components/useClientPolling";
 
 interface UsePollingSyncResult {
   settings: AppSettings | null;
@@ -25,13 +23,8 @@ interface UsePollingSyncResult {
 }
 
 export function usePollingSync(): UsePollingSyncResult {
-  const [settings, setSettings] = useState<AppSettings | null>(null);
   const [rankings, setRankings] = useState<RankingsResponse | null>(null);
-  const [syncing, setSyncing] = useState(false);
-  const [polling, setPolling] = useState(true);
-  const [lastSync, setLastSync] = useState<SyncResult | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const syncInFlight = useRef(false);
+  const [polling] = useState(true);
 
   const loadRankings = useCallback(async () => {
     const data = await buildRankingsResponse();
@@ -39,52 +32,8 @@ export function usePollingSync(): UsePollingSyncResult {
     return data;
   }, []);
 
-  const runSyncCycle = useCallback(async (currentSettings?: AppSettings) => {
-    if (syncInFlight.current) return;
-    syncInFlight.current = true;
-    setSyncing(true);
-    setError(null);
-
-    try {
-      const syncData = await runClientSync(currentSettings ?? getAppSettings());
-      setLastSync(syncData);
-      await loadRankings();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Sync failed");
-      try {
-        await loadRankings();
-      } catch {
-        // Keep prior rankings if refresh also fails.
-      }
-    } finally {
-      syncInFlight.current = false;
-      setSyncing(false);
-    }
-  }, [loadRankings]);
-
-  useEffect(() => {
-    void (async () => {
-      try {
-        const loaded = getAppSettings();
-        setSettings(loaded);
-        await loadRankings();
-        await runSyncCycle(loaded);
-      } catch (err) {
-        setError(err instanceof Error ? err.message : "Initialization failed");
-      }
-    })();
-  }, [loadRankings, runSyncCycle]);
-
-  useEffect(() => {
-    const intervalMs = (settings?.pollIntervalSeconds ?? 60) * 1000;
-    if (!polling || !settings) return;
-
-    const timer = window.setInterval(() => {
-      void runSyncCycle(settings);
-    }, intervalMs);
-
-    return () => window.clearInterval(timer);
-  }, [polling, runSyncCycle, settings]);
+  const { settings, syncing, lastSync, error, runSyncCycle, refreshNow, refreshSettings } =
+    useClientPolling({ onAfterSync: loadRankings });
 
   const saveSettings = useCallback(
     async (next: Partial<AppSettings>) => {
@@ -97,15 +46,11 @@ export function usePollingSync(): UsePollingSyncResult {
         resetInitialSync(newRunId);
       }
 
-      setSettings(saved);
+      refreshSettings();
       await runSyncCycle(saved);
     },
-    [runSyncCycle],
+    [runSyncCycle, refreshSettings],
   );
-
-  const refreshNow = useCallback(async () => {
-    await runSyncCycle(getAppSettings());
-  }, [runSyncCycle]);
 
   return {
     settings,
