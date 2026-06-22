@@ -1,4 +1,5 @@
 import {
+  getAll,
   getOne,
   lastInsertRowId,
   nowIso,
@@ -52,6 +53,26 @@ export async function insertRawLogs(
 
     return { inserted, duplicatesSkipped };
   });
+}
+
+/** Recent lines in chronological order (for incremental overlap detection). */
+export async function getRecentRawLogLines(
+  runId: string,
+  limit: number,
+): Promise<string[]> {
+  if (limit <= 0) {
+    return [];
+  }
+
+  const rows = await getAll<{ raw_log: string }>(
+    `SELECT raw_log FROM raw_logs
+     WHERE run_id = ?
+     ORDER BY id DESC
+     LIMIT ?`,
+    [runId, limit],
+  );
+
+  return rows.map((row) => row.raw_log).reverse();
 }
 
 export async function countRawLogs(runId: string): Promise<number> {

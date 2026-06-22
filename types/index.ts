@@ -70,6 +70,8 @@ export interface SyncResult {
   skipped?: boolean;
   runId?: string;
   fetchedLines?: number;
+  overlapLines?: number;
+  newLines?: number;
   insertedRaw?: number;
   parsedResults?: number;
   duplicatesSkipped?: number;

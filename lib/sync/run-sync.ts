@@ -6,7 +6,12 @@ import {
   countMinerResults,
   parseAndInsertMinerResults,
 } from "@/lib/db/miner-results";
-import { countRawLogs, insertRawLogs } from "@/lib/db/raw-logs";
+import {
+  countRawLogs,
+  getRecentRawLogLines,
+  insertRawLogs,
+} from "@/lib/db/raw-logs";
+import { trimLogOverlap } from "@/lib/sync/trim-log-overlap";
 import {
   getAllSettings,
   isInitialSyncDone,
@@ -49,7 +54,14 @@ export async function runSync(): Promise<SyncResult> {
       await setLastSyncError(fetchResult.error);
     }
 
-    const rawRows = fetchResult.entries.map(({ line, wandbTimestamp }) => ({
+    const storedTail = await getRecentRawLogLines(runId, lineLimit);
+    const { trimmed: newEntries, overlapLength } = trimLogOverlap(
+      storedTail,
+      fetchResult.entries,
+      (entry) => entry.line,
+    );
+
+    const rawRows = newEntries.map(({ line, wandbTimestamp }) => ({
       runId,
       timestamp: resolveLogTimestamp(wandbTimestamp, line),
       rawLog: line,
@@ -71,6 +83,8 @@ export async function runSync(): Promise<SyncResult> {
       skipped: false,
       runId,
       fetchedLines: fetchResult.entries.length,
+      overlapLines: overlapLength,
+      newLines: newEntries.length,
       insertedRaw: inserted.length,
       parsedResults,
       duplicatesSkipped,
