@@ -34,11 +34,13 @@ export async function insertRawLogs(
 
     for (const row of rows) {
       const createdAt = nowIso();
-      const changes = await runSql(
-        INSERT_SQL,
-        [row.runId, row.timestamp, row.rawLog, row.rawHash, createdAt],
-        { persist: false },
-      );
+      const changes = await runSql(INSERT_SQL, [
+        row.runId,
+        row.timestamp,
+        row.rawLog,
+        row.rawHash,
+        createdAt,
+      ]);
 
       if (changes > 0) {
         inserted.push({

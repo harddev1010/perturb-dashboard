@@ -24,28 +24,24 @@ export async function parseAndInsertMinerResults(
       if (!parsed) continue;
 
       const row = toMinerRow(runId, raw.id, raw.timestamp, parsed);
-      const changes = await runSql(
-        INSERT_SQL,
-        [
-          row.runId,
-          row.rawLogId,
-          row.timestamp,
-          row.minerUid,
-          row.status,
-          row.score,
-          row.responseTimeMs,
-          row.processed,
-          row.reason,
-          row.norm,
-          row.rmse,
-          row.epsilon,
-          row.ssim,
-          row.psnrDb,
-          row.linf,
-          row.createdAt,
-        ],
-        { persist: false },
-      );
+      const changes = await runSql(INSERT_SQL, [
+        row.runId,
+        row.rawLogId,
+        row.timestamp,
+        row.minerUid,
+        row.status,
+        row.score,
+        row.responseTimeMs,
+        row.processed,
+        row.reason,
+        row.norm,
+        row.rmse,
+        row.epsilon,
+        row.ssim,
+        row.psnrDb,
+        row.linf,
+        row.createdAt,
+      ]);
 
       if (changes > 0) parsedCount += 1;
     }

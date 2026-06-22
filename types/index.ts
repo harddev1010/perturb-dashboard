@@ -75,6 +75,8 @@ export interface SyncResult {
   insertedRaw?: number;
   parsedResults?: number;
   duplicatesSkipped?: number;
+  rawLogsRemoved?: number;
+  minerResultsRemoved?: number;
   errors?: string[];
   source?: string;
 }

@@ -19,6 +19,7 @@ import {
   setLastSuccessfulFetchAt,
   setLastSyncError,
 } from "@/lib/db/settings";
+import { trimRunHistory } from "@/lib/db/trim-history";
 import { nowIso } from "@/lib/db/index";
 import type { SyncResult } from "@/types";
 
@@ -71,7 +72,10 @@ export async function runSync(): Promise<SyncResult> {
     const { inserted, duplicatesSkipped } = await insertRawLogs(rawRows);
     const parsedResults = await parseAndInsertMinerResults(runId, inserted);
 
+    let trimResult: Awaited<ReturnType<typeof trimRunHistory>> | undefined;
+
     if (!fetchResult.error) {
+      trimResult = await trimRunHistory(runId);
       await setLastSuccessfulFetchAt(nowIso());
       await setLastSyncError(null);
       if (!(await isInitialSyncDone(runId))) {
@@ -88,6 +92,8 @@ export async function runSync(): Promise<SyncResult> {
       insertedRaw: inserted.length,
       parsedResults,
       duplicatesSkipped,
+      rawLogsRemoved: trimResult?.rawLogsRemoved,
+      minerResultsRemoved: trimResult?.minerResultsRemoved,
       errors: errors.length > 0 ? errors : undefined,
       source: fetchResult.source,
     };
