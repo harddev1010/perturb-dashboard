@@ -20,6 +20,10 @@
 # production
 /build
 
+# sqlite
+perturb-stores.db
+perturb-stores.db-*
+
 # misc
 .DS_Store
 *.pem

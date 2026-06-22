@@ -1,36 +1,56 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Perturb Validator Dashboard
 
-## Getting Started
+Next.js dashboard for analyzing Perturb validator Weights & Biases log output.
 
-First, run the development server:
+## Features
+
+- Fetches validator console logs from the W&B **Logs tab** via GraphQL (`run.logLines`), not run Files
+- Parses miner score lines into a local SQLite database file (`perturb-stores.db`) via [sql.js](https://sql.js.org/) (WebAssembly — no native Node compilation)
+- Deduplicates raw logs aggressively
+- Shows top-30 miner rankings and per-miner detail pages
+- Polls for new logs every 60 seconds by default
+
+## Setup
 
 ```bash
+npm install
 npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Open [http://localhost:3000](http://localhost:3000).
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+## Configuration
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+In the dashboard settings panel:
 
-## Learn More
+- **W&B run ID** — e.g. `hyreiq5` (uses `perturb-ai/perturb-validator` automatically)
+- **Poll interval** — default 60 seconds
+- **Fetch size** — incremental tail size, default 1024 lines
 
-To learn more about Next.js, take a look at the following resources:
+Override entity/project via env if needed:
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+```env
+WANDB_ENTITY=perturb-ai
+WANDB_PROJECT=perturb-validator
+WANDB_API_KEY=your_key_here
+```
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+On first sync for a run, up to 10,000 log lines are fetched. Later syncs fetch only the latest configured number of lines.
 
-## Deploy on Vercel
+Log fetching uses the W&B GraphQL `logLines` field (same source as the Logs tab in the UI). It requests the latest N lines with `logLines(last: N)`. W&B stores up to 100,000 console log lines per run. Set `WANDB_API_KEY` in `.env.local`.
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+Debug endpoint: `GET /api/wandb-logs` returns run log metadata and a short preview (`?preview=10`).
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+## Scripts
+
+- `npm run dev` — development server
+- `npm run build` — production build
+- `npm test` — parser unit tests
+
+## API
+
+- `GET /api/settings`
+- `POST /api/settings`
+- `POST /api/sync`
+- `GET /api/rankings`
+- `GET /api/miner/[miner_uid]`
