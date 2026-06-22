@@ -1,6 +1,11 @@
-import fs from "fs";
 import path from "path";
 import initSqlJs, { type Database, type SqlValue } from "sql.js";
+import {
+  loadDatabaseFile,
+  requirePersistentStorage,
+  saveDatabaseFile,
+  storageBackendLabel,
+} from "./storage";
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS settings (
@@ -49,33 +54,36 @@ CREATE INDEX IF NOT EXISTS idx_miner_results_run_ts ON miner_results(run_id, tim
 
 let db: Database | null = null;
 let initPromise: Promise<Database> | null = null;
+let persistPromise: Promise<void> = Promise.resolve();
 
 export function getDbPath(): string {
-  return path.join(process.cwd(), "perturb-stores.db");
+  return storageBackendLabel();
 }
 
 function wasmPath(file: string): string {
   return path.join(process.cwd(), "node_modules", "sql.js", "dist", file);
 }
 
-function persistDb(): void {
+async function persistDb(): Promise<void> {
   if (!db) return;
-  const data = db.export();
-  fs.writeFileSync(getDbPath(), Buffer.from(data));
+
+  persistPromise = persistPromise.then(async () => {
+    const data = db!.export();
+    await saveDatabaseFile(data);
+  });
+
+  await persistPromise;
 }
 
 async function initDatabase(): Promise<Database> {
+  requirePersistentStorage();
+
   const SQL = await initSqlJs({ locateFile: wasmPath });
-  const dbPath = getDbPath();
+  const existing = await loadDatabaseFile();
 
-  if (fs.existsSync(dbPath)) {
-    db = new SQL.Database(fs.readFileSync(dbPath));
-  } else {
-    db = new SQL.Database();
-  }
-
+  db = existing ? new SQL.Database(existing) : new SQL.Database();
   db.run(SCHEMA);
-  persistDb();
+  await persistDb();
   return db;
 }
 
@@ -97,7 +105,7 @@ export async function runSql(
   const database = await getDb();
   database.run(sql, params);
   if (options?.persist !== false) {
-    persistDb();
+    await persistDb();
   }
   return database.getRowsModified();
 }
@@ -146,7 +154,7 @@ export async function withTransaction<T>(
   try {
     const result = await fn();
     database.run("COMMIT");
-    persistDb();
+    await persistDb();
     return result;
   } catch (error) {
     database.run("ROLLBACK");
